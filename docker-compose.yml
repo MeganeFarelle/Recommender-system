@@ -1,0 +1,170 @@
+# INF116 · Prototype de pipeline Big Data · cas Vélia
+# Ingestion (Kafka) -> stockage (Elasticsearch) -> visualisation (Kibana)
+# Option : traitement distribué (Spark Structured Streaming), profil "spark"
+#
+# Démarrage par étapes (voir README.md) :
+#   docker compose up -d kafka kafka-init kafka-ui          # étape 1
+#   docker compose up -d producteur                         # étape 2
+#   docker compose up -d elasticsearch kibana kibana-init   # étape 3
+#   docker compose up -d indexeur                           # étape 4
+#   docker compose --profile spark up -d spark              # étape 6 (option)
+
+name: velia
+
+services:
+
+  # ---------- Couche ingestion ----------
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: kafka
+    ports:
+      - "29092:29092"          # accès depuis votre machine : localhost:29092
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller           # mode KRaft, sans ZooKeeper
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNE://:9092,EXTERNE://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNE://kafka:9092,EXTERNE://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNE:PLAINTEXT,EXTERNE:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNE
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168                    # 7 jours : on peut rejouer
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-init:                   # crée le topic puis s'arrête
+    image: apache/kafka:3.9.1
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+          --create --if-not-exists --topic telemetrie \
+          --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic telemetrie
+    restart: "no"
+
+  kafka-ui:                     # interface web : http://localhost:8080
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: velia
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # ---------- Source : la flotte Vélia simulée ----------
+  producteur:
+    build: ./producteur
+    container_name: producteur
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC: telemetrie
+      NB_VEHICULES: "300"
+      EVENEMENTS_PAR_SECONDE: "50"
+      TAUX_RETARD: "0.02"       # 2 % des événements arrivent en retard (parking souterrain)
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # ---------- Couche stockage ----------
+  elasticsearch:
+    image: elasticsearch:8.15.3
+    container_name: elasticsearch
+    ports:
+      - "9200:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"   # prototype uniquement : jamais en production
+      cluster.routing.allocation.disk.threshold_enabled: "false"   # évite le blocage si le disque du PC est presque plein
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  # ---------- Ingestion vers le stockage ----------
+  indexeur:
+    build: ./indexeur
+    container_name: indexeur
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC: telemetrie
+      GROUPE: ${GROUPE:-velia-indexeur}   # GROUPE=autre-nom docker compose up -d indexeur
+      ES_URL: http://elasticsearch:9200
+      INDEX: velia-telemetrie
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------- Couche exposition ----------
+  kibana:
+    image: kibana:8.15.3
+    container_name: kibana
+    ports:
+      - "5601:5601"             # http://localhost:5601
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+
+  kibana-init:                  # crée les vues de données puis s'arrête
+    image: kibana:8.15.3          # même image que Kibana : elle contient curl
+    container_name: kibana-init
+    depends_on:
+      kibana:
+        condition: service_healthy
+    volumes:
+      - ./kibana/init.sh:/init.sh:ro
+    entrypoint: ["/bin/sh", "/init.sh"]
+    restart: "no"
+
+  # ---------- Option : traitement distribué ----------
+  spark:
+    build: ./spark
+    container_name: spark
+    profiles: ["spark"]
+    ports:
+      - "4040:4040"             # interface Spark : http://localhost:4040
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      ES_URL: http://elasticsearch:9200
+    volumes:
+      - spark-ivy:/home/spark/.ivy2
+      - spark-checkpoints:/tmp/checkpoints
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+
+volumes:
+  es-data:
+  spark-ivy:
+  spark-checkpoints:
