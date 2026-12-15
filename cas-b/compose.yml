@@ -1,0 +1,146 @@
+name: inf116-cas-b
+
+x-app: &app
+  build: .
+  image: inf116-cas-b-app:local
+
+services:
+  source-api:
+    <<: *app
+    command: ["python", "-m", "app.source_api"]
+    environment:
+      SOURCE_DB: /data/source.sqlite
+      EVENTS_PER_SECOND: "${EVENTS_PER_SECOND:-20}"
+      HISTORY_EVENTS_PER_DAY: "20"
+    ports: ["127.0.0.1:8011:8000"]
+    volumes: ["source-data:/data"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.1
+    ports: ["127.0.0.1:29093:29093"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNE://:9092,EXTERNE://:29093,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNE://kafka:9092,EXTERNE://localhost:29093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNE:PLAINTEXT,EXTERNE:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNE
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: ["kafka-data:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in visionnages activite-chat etat-chaines; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+        done
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    ports: ["127.0.0.1:8081:8080"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: cas-b
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka: {condition: service_healthy}
+
+  elasticsearch:
+    image: elasticsearch:8.15.3
+    ports: ["127.0.0.1:9201:9200"]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: ["es-data:/usr/share/elasticsearch/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  collecteur:
+    <<: *app
+    command: ["python", "-m", "app.collector"]
+    environment:
+      SOURCE_API_URL: http://source-api:8000
+      KAFKA_BOOTSTRAP: kafka:9092
+      CHECKPOINT_DB: /data/collector.sqlite
+    volumes: ["collector-data:/data"]
+    depends_on:
+      source-api: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  indexeur:
+    <<: *app
+    command: ["python", "-m", "app.indexer"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      ES_URL: http://elasticsearch:9200
+      INDEX: casb-evenements
+      GROUPE: "${GROUPE:-casb-indexeur}"
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+      elasticsearch: {condition: service_healthy}
+    restart: unless-stopped
+
+  recommandations:
+    <<: *app
+    command: ["python", "-m", "app.recommendations"]
+    environment:
+      ES_URL: http://elasticsearch:9200
+      INDEX: casb-evenements
+      SOURCE_API_URL: http://source-api:8000
+    ports: ["127.0.0.1:8012:8000"]
+    depends_on:
+      source-api: {condition: service_healthy}
+      elasticsearch: {condition: service_healthy}
+
+  kibana:
+    image: kibana:8.15.3
+    ports: ["127.0.0.1:5602:5601"]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5601/api/status >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+
+  kibana-init:
+    <<: *app
+    command: ["python", "scripts/init_kibana.py"]
+    environment:
+      KIBANA_URL: http://kibana:5601
+    depends_on:
+      kibana: {condition: service_healthy}
+
+volumes:
+  source-data:
+  collector-data:
+  kafka-data:
+  es-data:

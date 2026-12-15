@@ -1,0 +1,45 @@
+{
+  "date_utc": "2026-12-15T10:44:23.697160+00:00",
+  "source": "API locale fictive",
+  "tests": [
+    {
+      "test": "source_complete_et_mapping",
+      "resultat": "ok",
+      "documents": 8029
+    },
+    {
+      "test": "rejeu_kafka_nouveau_groupe",
+      "resultat": "ok",
+      "documents": 8029,
+      "sha256": "cf40f395bc79b718f95b86ff709859efe10f2b9a537a2fd87046f7a4ac644e6a",
+      "conteneur_conserve": "inf116-casb-rejeu-dada22e1"
+    },
+    {
+      "test": "rejeu_api_historique",
+      "resultat": "ok",
+      "documents": 8029,
+      "sha256": "cf40f395bc79b718f95b86ff709859efe10f2b9a537a2fd87046f7a4ac644e6a"
+    },
+    {
+      "test": "arret_reprise_sans_perte",
+      "resultat": "ok",
+      "avant": 8029,
+      "apres": 8085
+    },
+    {
+      "test": "recommandations_personnalise",
+      "resultat": "ok",
+      "nombre": 10
+    },
+    {
+      "test": "recommandations_popularite",
+      "resultat": "ok",
+      "nombre": 10
+    },
+    {
+      "test": "tableau_de_bord_cinq_panneaux",
+      "resultat": "ok"
+    }
+  ],
+  "statut": "ok"
+}
