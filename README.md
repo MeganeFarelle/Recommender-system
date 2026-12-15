@@ -364,6 +364,8 @@ La vérification locale de cette version a donné :
 | Nouveau spectateur | 10 chaînes actives et françaises, mode popularité |
 | Kibana | Cinq panneaux chargés et contrôlés dans le navigateur |
 
+La campagne complétée comprend **13 tests unitaires réussis**, dont deux tests du contrat de réponse de l’API. Les poids expliqués dans la réponse correspondent au mode réellement utilisé : 0,6/0,2/0,2 avec historique et 0,5/0,5 pour un nouveau spectateur. Les deux réponses du service lancé ont aussi été vérifiées dans ce [rapport HTTP](cas-b/verification/verification-poids-20261215T115855Z.json).
+
 Le [rapport JSON de cette exécution](cas-b/verification/verification-20261215T105006Z.json) conserve les chiffres et l'empreinte. Une [première exécution](cas-b/verification/verification-20261215T104531Z.json) est également conservée. Le compteur courant continuera d'augmenter, car la simulation reprend après le test.
 
 Après un arrêt brutal, Kafka peut attendre l'expiration de l'ancienne session et rééquilibrer le groupe avant de redonner les partitions au consommateur redémarré. Le rattrapage n'est donc pas nécessairement instantané. Le test attend la reprise effective et la validation des neuf positions de partition.

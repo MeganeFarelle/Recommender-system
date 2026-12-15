@@ -1,0 +1,24 @@
+{
+  "statut": "ok",
+  "tests": [
+    {
+      "spectateur": "p001",
+      "mode": "personnalise",
+      "poids": {
+        "affinite": 0.6,
+        "chat": 0.2,
+        "audience": 0.2
+      },
+      "nombre": 10
+    },
+    {
+      "spectateur": "nouveau-spectateur",
+      "mode": "popularite",
+      "poids": {
+        "chat": 0.5,
+        "audience": 0.5
+      },
+      "nombre": 10
+    }
+  ]
+}

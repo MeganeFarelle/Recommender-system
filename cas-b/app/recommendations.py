@@ -22,7 +22,8 @@ def recommend(es, viewer, language="fr", limit=10):
     # Le statut actif vient directement du catalogue actuel de la source.
     channels = get_json(os.getenv("SOURCE_API_URL", "http://source-api:8000") + "/channels")["channels"]
     return {"spectateur_id": viewer, "mode": "personnalise" if preferences else "popularite",
-            "fenetre_profil": "7 jours", "poids": {"affinite": .6, "chat": .2, "audience": .2},
+            "fenetre_profil": "7 jours", "poids": ({"affinite": .6, "chat": .2, "audience": .2}
+                                                    if preferences else {"chat": .5, "audience": .5}),
             "recommendations": rank_channels(channels, preferences, activity, language, limit)}
 
 

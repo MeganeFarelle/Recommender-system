@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from app.events import CHANNELS, MAPPING, action, classify_bulk_errors, make_event, rank_channels, routing, validate
 from app.collector import Checkpoint, publish_page
 from app.indexer import write_then_commit
+from app.recommendations import recommend
 
 
 class Message:
@@ -111,6 +113,25 @@ class PipelineTests(unittest.TestCase):
         channels = [{**CHANNELS[0], "statut": "en_direct", "nb_spectateurs": 5},
                     {**CHANNELS[1], "statut": "en_direct", "nb_spectateurs": 100}]
         self.assertEqual(rank_channels(channels, {}, {}, "fr")[0]["nb_spectateurs"], 100)
+
+    def test_api_explains_cold_start_with_actual_weights(self):
+        es = Mock()
+        es.search.side_effect = [{"aggregations": {"categories": {"buckets": []}}},
+                                 {"aggregations": {"chaines": {"buckets": []}}}]
+        channels = [{**CHANNELS[0], "statut": "en_direct", "nb_spectateurs": 100}]
+        with patch("app.recommendations.get_json", return_value={"channels": channels}):
+            result = recommend(es, "nouveau-spectateur")
+        self.assertEqual(result["mode"], "popularite")
+        self.assertEqual(result["poids"], {"chat": .5, "audience": .5})
+
+    def test_api_explains_personalised_weights(self):
+        es = Mock()
+        es.search.side_effect = [{"aggregations": {"categories": {"buckets": [{"key": "programmation", "duree": {"value": 100}}]}}},
+                                 {"aggregations": {"chaines": {"buckets": []}}}]
+        with patch("app.recommendations.get_json", return_value={"channels": []}):
+            result = recommend(es, "p001")
+        self.assertEqual(result["mode"], "personnalise")
+        self.assertEqual(result["poids"], {"affinite": .6, "chat": .2, "audience": .2})
 
 
 if __name__ == "__main__": unittest.main()
